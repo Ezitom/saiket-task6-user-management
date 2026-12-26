@@ -76,15 +76,23 @@ npm run dev
 
 Open `http://localhost:3000`. Unauthenticated requests redirect to `/login`.
 
-## Deploying on Vercel
+## Live Link
 
-1. Import the GitHub repository into Vercel.
-2. Add the environment variables in Vercel Project Settings:
+[https://saiket-task6-user-management.onrender.com/](https://saiket-task6-user-management.onrender.com/)
+
+## Deploying on Render
+
+1. Connect the GitHub repository to a new Render Web Service.
+2. Set the build and start commands:
+   - Build command: `npm install`
+   - Start command: `npm start`
+3. Add these environment variables in Render:
    - `DATABASE_URL`
    - `ADMIN_USERNAME`
    - `ADMIN_PASSWORD`
    - `SESSION_SECRET`
-3. Deploy. `server.js` exports the Express app for serverless execution and only calls `listen()` when run locally. Static files in `public/` are served at the root, and `app.js` redirects to `/login` when `/api/users` returns `401`.
+   - `NODE_ENV=production`
+4. Deploy the service. Render serves the app at [https://saiket-task6-user-management.onrender.com/](https://saiket-task6-user-management.onrender.com/).
 
 ## Authentication and Security
 
