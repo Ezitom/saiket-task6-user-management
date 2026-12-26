@@ -45,56 +45,64 @@ function requireAuth(req, res, next) {
   return next();
 }
 
-app.get('/api/auth/status', (req, res) => {
-  const ip = getClientIp(req);
-  const lockout = getLockoutState(ip);
-  return res.status(200).json({
-    authenticated: isAuthenticated(req, authConfig),
-    locked: lockout.locked,
-    retryAfter: lockout.retryAfter,
-    attemptsRemaining: lockout.attemptsRemaining,
-  });
+app.get('/api/auth/status', async (req, res, next) => {
+  try {
+    const ip = getClientIp(req);
+    const lockout = await getLockoutState(ip);
+    return res.status(200).json({
+      authenticated: isAuthenticated(req, authConfig),
+      locked: lockout.locked,
+      retryAfter: lockout.retryAfter,
+      attemptsRemaining: lockout.attemptsRemaining,
+    });
+  } catch (err) {
+    return next(err);
+  }
 });
 
-app.post('/api/auth/login', (req, res) => {
-  const ip = getClientIp(req);
-  const lockout = getLockoutState(ip);
+app.post('/api/auth/login', async (req, res, next) => {
+  try {
+    const ip = getClientIp(req);
+    const lockout = await getLockoutState(ip);
 
-  if (lockout.locked) {
-    res.setHeader('Retry-After', String(lockout.retryAfter));
-    return res.status(429).json({
-      error: 'Too many failed attempts. Please wait before trying again.',
-      locked: true,
-      retryAfter: lockout.retryAfter,
-      attemptsRemaining: 0,
-    });
-  }
-
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const { username, password } = body;
-
-  if (!verifyCredentials(username, password, authConfig)) {
-    const nextState = recordFailedAttempt(ip);
-    if (nextState.locked) {
-      res.setHeader('Retry-After', String(nextState.retryAfter));
+    if (lockout.locked) {
+      res.setHeader('Retry-After', String(lockout.retryAfter));
       return res.status(429).json({
         error: 'Too many failed attempts. Please wait before trying again.',
         locked: true,
-        retryAfter: nextState.retryAfter,
+        retryAfter: lockout.retryAfter,
         attemptsRemaining: 0,
       });
     }
-    return res.status(401).json({
-      error: 'Invalid username or password.',
-      locked: false,
-      retryAfter: 0,
-      attemptsRemaining: nextState.attemptsRemaining,
-    });
-  }
 
-  resetLockout(ip);
-  setSessionCookie(res, authConfig);
-  return res.status(200).json({ ok: true });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { username, password } = body;
+
+    if (!verifyCredentials(username, password, authConfig)) {
+      const nextState = await recordFailedAttempt(ip);
+      if (nextState.locked) {
+        res.setHeader('Retry-After', String(nextState.retryAfter));
+        return res.status(429).json({
+          error: 'Too many failed attempts. Please wait before trying again.',
+          locked: true,
+          retryAfter: nextState.retryAfter,
+          attemptsRemaining: 0,
+        });
+      }
+      return res.status(401).json({
+        error: 'Invalid username or password.',
+        locked: false,
+        retryAfter: 0,
+        attemptsRemaining: nextState.attemptsRemaining,
+      });
+    }
+
+    await resetLockout(ip);
+    setSessionCookie(res, authConfig);
+    return res.status(200).json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -129,6 +137,10 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;

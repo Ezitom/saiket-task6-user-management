@@ -12,10 +12,11 @@ A user management web app and REST API built with Node.js, Express, PostgreSQL (
 
 ```text
 saiket-task6-user-management/
-  server.js                      App setup, auth routes, protected static serving, startup
-  auth.js                        Signed session cookies, timing-safe auth, IP lockout
+  server.js                      Express app export, auth routes, protected routes, local startup
+  auth.js                        Signed session cookies, timing-safe auth, Supabase IP lockout
   db.js                          PostgreSQL connection pool using pg and dotenv
-  schema.sql                     Database table definition and RLS setup
+  schema.sql                     Database table definitions and RLS setup
+  vercel.json                    Vercel routing and cleanUrls configuration
   routes/
     users.js                     Route definitions for /api/users
   controllers/
@@ -61,7 +62,7 @@ Set all required variables in `.env`:
 
 The server refuses to start if `ADMIN_USERNAME`, `ADMIN_PASSWORD`, or `SESSION_SECRET` is missing. `.env` is listed in `.gitignore` and must not be committed.
 
-### 3. Start the server
+### 3. Run locally
 
 ```bash
 npm start
@@ -75,18 +76,28 @@ npm run dev
 
 Open `http://localhost:3000`. Unauthenticated requests redirect to `/login`.
 
+## Deploying on Vercel
+
+1. Import the GitHub repository into Vercel.
+2. Add the environment variables in Vercel Project Settings:
+   - `DATABASE_URL`
+   - `ADMIN_USERNAME`
+   - `ADMIN_PASSWORD`
+   - `SESSION_SECRET`
+3. Deploy. `server.js` exports the Express app for serverless execution and only calls `listen()` when run locally. Static files in `public/` are served at the root, and `app.js` redirects to `/login` when `/api/users` returns `401`.
+
 ## Authentication and Security
 
 - Credentials are checked on the server only using SHA-256 hashing and `crypto.timingSafeEqual`.
 - Signed session cookies use Node `crypto` HMAC-SHA256 with `HttpOnly`, `SameSite=Strict`, `Secure` when `NODE_ENV=production`, and a 2-hour expiry.
 - Every `/api/users` route requires a valid session and returns `401` otherwise.
-- Express `trust proxy` is set to `1` for Render deployment.
-- Failed login lockout is enforced on the server per IP:
+- Express `trust proxy` is set to `1`.
+- Failed login lockout is stored in Supabase (`login_attempts`: `ip`, `fail_count`, `locked_until`) and enforced on the server per IP:
   - 3 failed attempts: 30 seconds
   - Next 3 failed attempts: 1 minute
   - Next 3 failed attempts: 5 minutes
   - Every 3 failed attempts after that: 15 minutes
-  - Successful login resets the count
+  - Successful login deletes the IP row and resets the count
 
 ## User Schema
 

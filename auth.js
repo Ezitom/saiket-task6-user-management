@@ -1,12 +1,11 @@
 const crypto = require('crypto');
+const pool = require('./db');
 
 const SESSION_COOKIE_NAME = 'rosterly_session';
 const SESSION_TTL_SECONDS = 2 * 60 * 60;
 const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 const ATTEMPTS_PER_LOCKOUT = 3;
 const LOCKOUT_TIERS_SECONDS = [30, 60, 300, 900];
-
-const lockoutStore = new Map();
 
 function getRequiredAuthConfig() {
   const missing = [];
@@ -160,10 +159,21 @@ function getClientIp(req) {
   return req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
 }
 
-function getLockoutState(ip) {
-  const now = Date.now();
-  const record = lockoutStore.get(ip);
-  if (!record) {
+function getLockoutDurationSeconds(failCount) {
+  const tierIndex = Math.min(
+    Math.floor(failCount / ATTEMPTS_PER_LOCKOUT) - 1,
+    LOCKOUT_TIERS_SECONDS.length - 1
+  );
+  return LOCKOUT_TIERS_SECONDS[Math.max(0, tierIndex)];
+}
+
+async function getLockoutState(ip) {
+  const { rows } = await pool.query(
+    'SELECT fail_count, locked_until FROM login_attempts WHERE ip = $1',
+    [ip]
+  );
+
+  if (rows.length === 0) {
     return {
       locked: false,
       retryAfter: 0,
@@ -171,46 +181,54 @@ function getLockoutState(ip) {
     };
   }
 
-  if (record.lockUntil > now) {
-    const retryAfter = Math.ceil((record.lockUntil - now) / 1000);
+  const failCount = Number(rows[0].fail_count) || 0;
+  const lockedUntilMs = rows[0].locked_until
+    ? new Date(rows[0].locked_until).getTime()
+    : 0;
+  const now = Date.now();
+
+  if (lockedUntilMs > now) {
     return {
       locked: true,
-      retryAfter,
+      retryAfter: Math.ceil((lockedUntilMs - now) / 1000),
       attemptsRemaining: 0,
     };
   }
 
-  if (record.lockUntil > 0 && record.lockUntil <= now) {
-    record.lockUntil = 0;
+  if (lockedUntilMs > 0 && lockedUntilMs <= now) {
+    await pool.query(
+      'UPDATE login_attempts SET locked_until = NULL WHERE ip = $1',
+      [ip]
+    );
   }
 
+  const attemptsIntoCycle = failCount % ATTEMPTS_PER_LOCKOUT;
   return {
     locked: false,
     retryAfter: 0,
-    attemptsRemaining: Math.max(0, ATTEMPTS_PER_LOCKOUT - record.failedAttempts),
+    attemptsRemaining: ATTEMPTS_PER_LOCKOUT - attemptsIntoCycle,
   };
 }
 
-function recordFailedAttempt(ip) {
-  const now = Date.now();
-  let record = lockoutStore.get(ip);
-  if (!record) {
-    record = {
-      failedAttempts: 0,
-      lockUntil: 0,
-      lockTier: 0,
-    };
-    lockoutStore.set(ip, record);
-  }
+async function recordFailedAttempt(ip) {
+  const { rows } = await pool.query(
+    `INSERT INTO login_attempts (ip, fail_count, locked_until)
+     VALUES ($1, 1, NULL)
+     ON CONFLICT (ip)
+     DO UPDATE SET fail_count = login_attempts.fail_count + 1
+     RETURNING fail_count`,
+    [ip]
+  );
 
-  record.failedAttempts += 1;
+  const failCount = Number(rows[0].fail_count) || 1;
 
-  if (record.failedAttempts >= ATTEMPTS_PER_LOCKOUT) {
-    const tierIndex = Math.min(record.lockTier, LOCKOUT_TIERS_SECONDS.length - 1);
-    const durationSeconds = LOCKOUT_TIERS_SECONDS[tierIndex];
-    record.lockUntil = now + durationSeconds * 1000;
-    record.lockTier += 1;
-    record.failedAttempts = 0;
+  if (failCount % ATTEMPTS_PER_LOCKOUT === 0) {
+    const durationSeconds = getLockoutDurationSeconds(failCount);
+    const lockedUntil = new Date(Date.now() + durationSeconds * 1000);
+    await pool.query(
+      'UPDATE login_attempts SET locked_until = $2 WHERE ip = $1',
+      [ip, lockedUntil]
+    );
     return {
       locked: true,
       retryAfter: durationSeconds,
@@ -221,12 +239,12 @@ function recordFailedAttempt(ip) {
   return {
     locked: false,
     retryAfter: 0,
-    attemptsRemaining: ATTEMPTS_PER_LOCKOUT - record.failedAttempts,
+    attemptsRemaining: ATTEMPTS_PER_LOCKOUT - (failCount % ATTEMPTS_PER_LOCKOUT),
   };
 }
 
-function resetLockout(ip) {
-  lockoutStore.delete(ip);
+async function resetLockout(ip) {
+  await pool.query('DELETE FROM login_attempts WHERE ip = $1', [ip]);
 }
 
 function verifyCredentials(username, password, authConfig) {
@@ -248,4 +266,3 @@ module.exports = {
   resetLockout,
   verifyCredentials,
 };
-
