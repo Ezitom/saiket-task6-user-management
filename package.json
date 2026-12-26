@@ -1,0 +1,22 @@
+{
+  "name": "saiket-task5-user-db",
+  "version": "1.0.0",
+  "description": "Basic REST API for managing users built with Node.js and Express",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "keywords": [
+    "node",
+    "express",
+    "rest-api",
+    "users"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  }
+}
